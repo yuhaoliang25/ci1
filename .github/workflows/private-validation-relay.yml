@@ -1,0 +1,148 @@
+name: Private Validation Relay
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact commit SHA to validate
+        required: true
+        type: string
+      suite:
+        description: Validation suite
+        required: true
+        type: choice
+        options:
+          - both
+          - pipeline
+          - manifest
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-validation-${{ inputs.source_sha }}-${{ inputs.suite }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+
+      - name: Retrieve exact source snapshot
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.SOURCE_REPOSITORY }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SOURCE_REPOSITORY" || -z "$SOURCE_READ_TOKEN" ]]; then
+            echo "Required repository secrets are not configured."
+            exit 2
+          fi
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "source_sha must be a full 40-character commit SHA."
+            exit 2
+          fi
+          mkdir -p "$RUNNER_TEMP/source"
+          curl --fail --silent --show-error --location \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $SOURCE_READ_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$SOURCE_REPOSITORY/tarball/$SOURCE_SHA" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/source"
+          rm -f "$RUNNER_TEMP/source.tar.gz"
+          echo "Exact source snapshot retrieved."
+
+      - name: Run scientific figure pipeline checks
+        if: inputs.suite == 'both' || inputs.suite == 'pipeline'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source/AI_INSTRUCTIONS/skills/visual-production/scientific-figures/pipeline"
+          LOG="$RUNNER_TEMP/pipeline-check.log"
+          if (
+            python -m pip install --disable-pip-version-check -e ".[dev,vega,scienceplots]" &&
+            python -m pip check &&
+            python -m pytest -q &&
+            scientific-figure doctor &&
+            scientific-figure doctor --font "DejaVu Sans" &&
+            scientific-figure validate --spec examples/line.json &&
+            scientific-figure render --spec examples/line.json --output "$RUNNER_TEMP/figure-line" &&
+            scientific-figure render --spec examples/group-comparison.json --output "$RUNNER_TEMP/figure-groups" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.png" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.svg" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.pdf" &&
+            scientific-figure render-vega --spec examples/vega-line.vl.json --output "$RUNNER_TEMP/figure-vega" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.svg" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf"
+          ) >"$LOG" 2>&1; then
+            echo "Scientific figure pipeline: PASS"
+          else
+            echo "Scientific figure pipeline: FAIL (diagnostic output withheld from public logs)"
+            exit 1
+          fi
+
+      - name: Run visual asset manifest checks
+        if: inputs.suite == 'both' || inputs.suite == 'manifest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source"
+          LOG="$RUNNER_TEMP/manifest-check.log"
+          if (
+            python -m pip install --disable-pip-version-check jsonschema==4.26.0 &&
+            python - <<'PY'
+          import copy
+          import json
+          from pathlib import Path
+          from jsonschema import Draft202012Validator
+
+          root = Path("AI_INSTRUCTIONS/skills/visual-production/assets/templates")
+          schema = json.loads((root / "asset-manifest.schema.json").read_text())
+          manifest = json.loads((root / "asset-manifest.example.json").read_text())
+
+          Draft202012Validator.check_schema(schema)
+          validator = Draft202012Validator(schema)
+          validator.validate(manifest)
+
+          invalid_rights = copy.deepcopy(manifest)
+          invalid_rights["assets"][0]["review"]["status"] = "approved"
+          assert list(validator.iter_errors(invalid_rights)), "pending rights unexpectedly passed"
+
+          invalid_terms = copy.deepcopy(manifest)
+          generated = invalid_terms["assets"][1]
+          generated["review"].update({
+              "status": "approved",
+              "semantic_reviewed": True,
+              "visual_reviewed": True,
+              "technical_reviewed": True,
+          })
+          generated["rights"]["status"] = "verified"
+          generated["origin"]["terms_checked"] = False
+          assert list(validator.iter_errors(invalid_terms)), "missing terms review unexpectedly passed"
+          print("JSON Schema, example manifest and approval guardrails: PASS")
+          PY
+          ) >"$LOG" 2>&1; then
+            echo "Visual asset manifest: PASS"
+          else
+            echo "Visual asset manifest: FAIL (diagnostic output withheld from public logs)"
+            exit 1
+          fi
+
+      - name: Report validated revision
+        if: success()
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SUITE: ${{ inputs.suite }}
+        run: |
+          echo "Validation completed."
+          echo "Source revision: $SOURCE_SHA"
+          echo "Suite: $SUITE"
