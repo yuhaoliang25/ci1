@@ -43,12 +43,12 @@ jobs:
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ inputs.source_repository }}
-          SOURCE_READ_TOKEN: ${{ secrets.GITHUB_REPOS_READ_TOKEN }}
+          SOURCE_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           if [[ ! "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || -z "$SOURCE_READ_TOKEN" ]]; then
-            echo "A valid source repository and GITHUB_REPOS_READ_TOKEN secret are required."
+            echo "A valid source repository and REPOS_READ_TOKEN secret are required."
             exit 2
           fi
           if [[ ! "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
