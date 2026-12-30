@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm --network none --entrypoint bash "$PLAYWRIGHT_IMAGE" -lc '
+          docker run --rm --network none --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.disable_ipv6=1 --entrypoint bash "$PLAYWRIGHT_IMAGE" -lc '
             set -euo pipefail
             command -v runuser >/dev/null || { echo "runuser is unavailable"; exit 1; }
             id pwuser >/dev/null || { echo "Playwright non-root user is unavailable"; exit 1; }
@@ -72,12 +72,9 @@ jobs:
               echo "Unexpected IPv4 default route"
               exit 1
             fi
-            ipv6_default_routes="$(awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" { print $0 }'"'"' /proc/net/ipv6_route)"
-            if [[ -n "$ipv6_default_routes" ]]; then
-              echo "IPv6 default route entries (pre-source diagnostic):"
-              printf '%s\n' "$ipv6_default_routes"
-            else
-              echo "No IPv6 default route entries."
+            if awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
+              echo "Unexpected IPv6 default route after disabling IPv6"
+              exit 1
             fi
             node -e "const net = require(\"node:net\"); const targets = [\"1.1.1.1\", \"2606:4700:4700::1111\"]; const probe = (host) => new Promise((resolve) => { const socket = net.createConnection({host, port: 443}); let settled = false; const finish = (blocked) => { if (settled) return; settled = true; socket.destroy(); resolve(blocked); }; socket.setTimeout(1500, () => finish(true)); socket.once(\"connect\", () => finish(false)); socket.once(\"error\", () => finish(true)); }); (async () => { for (const host of targets) { if (!(await probe(host))) process.exit(1); } })().catch(() => process.exit(1));"
           '
