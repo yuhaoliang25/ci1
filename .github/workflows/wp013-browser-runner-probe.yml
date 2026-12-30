@@ -63,8 +63,7 @@ jobs:
           docker pull mcr.microsoft.com/playwright:v1.57.0-noble
           NODE_ROOT="$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")"
           docker run --rm --interactive --network none \
-            --volume "$RUNNER_TEMP/probe:/work:ro" \
-            --volume "$RUNNER_TEMP/probe-output:/work/probe-output" \
+            --volume "$RUNNER_TEMP/probe:/work" \
             --volume "$NODE_ROOT:/node24:ro" \
             --workdir /work \
             --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
