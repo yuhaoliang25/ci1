@@ -126,17 +126,23 @@ jobs:
           run_check() {
             label="$1"
             shift
-            if "$@" >>"$LOG" 2>&1; then
+            command_log="$RUNNER_TEMP/${label}.log"
+            if "$@" >"$command_log" 2>&1; then
               echo "PASS: $label"
             else
               status=$?
+              if [[ "$label" == "pytest" ]]; then
+                echo "Pytest failing test identifiers (tracebacks withheld):"
+                grep -E '^(FAILED|ERROR) ' "$command_log" | awk '{print $1}' | head -n 30 || true
+                grep -E '^[0-9]+ (failed|error)' "$command_log" | tail -n 1 || true
+              fi
               echo "FAIL: $label (exit $status)"
               exit "$status"
             fi
           }
           run_check "dependency-install" python -m pip install --disable-pip-version-check -e ".[dev,vega,scienceplots]"
           run_check "dependency-consistency" python -m pip check
-          run_check "pytest" python -m pytest -q
+          run_check "pytest" python -m pytest -q --tb=no
           run_check "doctor" scientific-figure doctor
           run_check "font-doctor" scientific-figure doctor --font "DejaVu Sans"
           run_check "validate-line-spec" scientific-figure validate --spec examples/line.json
