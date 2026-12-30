@@ -55,18 +55,28 @@ jobs:
           set -euo pipefail
           docker run --rm --network none --entrypoint bash "$PLAYWRIGHT_IMAGE" -lc '
             set -euo pipefail
-            command -v ip >/dev/null
-            command -v runuser >/dev/null
-            id pwuser >/dev/null
-            test "$(id -u pwuser)" -ne 0
-            test "$(runuser -u pwuser -- id -u)" -ne 0
-            interfaces="$(ip -o link show | awk -F": " "{print \$2}" | sed "s/@.*//")"
-            test "$interfaces" = "lo"
-            test -z "$(ip route show default)"
-            test -z "$(ip -6 route show default)"
-            ip -o link show lo | grep -Eq "<[^>]*UP[^>]*>"
-            if ip route get 1.1.1.1 >/dev/null 2>&1; then exit 1; fi
-            if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1; then exit 1; fi
+            command -v runuser >/dev/null || { echo "runuser is unavailable"; exit 1; }
+            id pwuser >/dev/null || { echo "Playwright non-root user is unavailable"; exit 1; }
+            test "$(id -u pwuser)" -ne 0 || { echo "pwuser is root"; exit 1; }
+            test "$(runuser -u pwuser -- id -u)" -ne 0 || { echo "runuser did not drop privileges"; exit 1; }
+            interfaces=""
+            for interface_path in /sys/class/net/*; do
+              interface="${interface_path##*/}"
+              if [[ -n "$interfaces" ]]; then interfaces+=","; fi
+              interfaces+="$interface"
+            done
+            test "$interfaces" = "lo" || { echo "Unexpected network interfaces"; exit 1; }
+            loopback_flags="$(cat /sys/class/net/lo/flags)"
+            (( (loopback_flags & 1) != 0 )) || { echo "Loopback is not up"; exit 1; }
+            if awk '"'"'NR > 1 && $2 == "00000000" && $8 == "00000000" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/route; then
+              echo "Unexpected IPv4 default route"
+              exit 1
+            fi
+            if awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
+              echo "Unexpected IPv6 default route"
+              exit 1
+            fi
+            node -e "const net = require(\"node:net\"); const targets = [\"1.1.1.1\", \"2606:4700:4700::1111\"]; const probe = (host) => new Promise((resolve) => { const socket = net.createConnection({host, port: 443}); let settled = false; const finish = (blocked) => { if (settled) return; settled = true; socket.destroy(); resolve(blocked); }; socket.setTimeout(1500, () => finish(true)); socket.once(\"connect\", () => finish(false)); socket.once(\"error\", () => finish(true)); }); (async () => { for (const host of targets) { if (!(await probe(host))) process.exit(1); } })().catch(() => process.exit(1));"
           '
           echo "Docker network-none preflight: PASS"
 
