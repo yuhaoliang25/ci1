@@ -133,8 +133,8 @@ jobs:
               status=$?
               if [[ "$label" == "pytest" ]]; then
                 echo "Pytest failing test identifiers (tracebacks withheld):"
-                grep -E '^(FAILED|ERROR) ' "$command_log" | awk '{print $1}' | head -n 30 || true
-                grep -E '^[0-9]+ (failed|error)' "$command_log" | tail -n 1 || true
+                grep -E '^(FAILED|ERROR) ' "$command_log" | awk '{print $1, $2}' | head -n 30 || true
+                grep -E '(^=+ .* (failed|error|passed)|^[0-9]+ (failed|error|passed))' "$command_log" | tail -n 3 || true
               fi
               echo "FAIL: $label (exit $status)"
               exit "$status"
