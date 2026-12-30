@@ -96,7 +96,7 @@ jobs:
 
       - name: Upload probe evidence
         if: always()
-        uses: actions/upload-artifact@ea8a6dcbf7a2e3ed7c7a7a7e3e8f1d7c8f4e8f5d
+        uses: actions/upload-artifact@v4
         with:
           name: wp013-browser-runner-probe
           path: probe-output/
