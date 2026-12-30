@@ -132,7 +132,9 @@ jobs:
             scientific-figure inspect --file "$RUNNER_TEMP/figure-line.pdf" &&
             scientific-figure render-vega --spec examples/vega-line.vl.json --output "$RUNNER_TEMP/figure-vega" &&
             scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.svg" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf"
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf" &&
+            scientific-figure render-vega --spec examples/vega-line.vl.json --formats html --output "$RUNNER_TEMP/figure-vega-html" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega-html.html"
           ) >"$LOG" 2>&1; then
             echo "Scientific figure pipeline: PASS"
           else
@@ -190,7 +192,7 @@ jobs:
       - name: Report validated revision
         if: success()
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ steps.request.outputs.source_sha }}
           SUITE: ${{ steps.request.outputs.suite }}
         run: |
           echo "Validation completed."
