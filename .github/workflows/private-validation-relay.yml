@@ -21,12 +21,15 @@ on:
           - pipeline
           - manifest
         default: both
+  push:
+    branches:
+      - "validation-requests/**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: private-validation-${{ inputs.source_sha }}-${{ inputs.suite }}
+  group: private-validation-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_sha || github.sha }}-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.suite || 'push' }}
   cancel-in-progress: false
 
 jobs:
@@ -34,6 +37,48 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - name: Resolve validation request
+        id: request
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SOURCE_REPOSITORY: ${{ github.event.inputs.source_repository }}
+          INPUT_SOURCE_SHA: ${{ github.event.inputs.source_sha }}
+          INPUT_SUITE: ${{ github.event.inputs.suite }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            source_repository="$INPUT_SOURCE_REPOSITORY"
+            source_sha="$INPUT_SOURCE_SHA"
+            suite="$INPUT_SUITE"
+          else
+            request_file="$GITHUB_WORKSPACE/validation-request.json"
+            if [[ ! -f "$request_file" ]]; then
+              echo "validation-request.json is required for validation-request branches."
+              exit 2
+            fi
+            source_repository="$(jq -er '.source_repository | select(type == "string")' "$request_file")"
+            source_sha="$(jq -er '.source_sha | select(type == "string")' "$request_file")"
+            suite="$(jq -er '.suite | select(type == "string")' "$request_file")"
+          fi
+          if [[ ! "$source_repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "source_repository must be in owner/name form."
+            exit 2
+          fi
+          if [[ ! "$source_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "source_sha must be a full 40-character commit SHA."
+            exit 2
+          fi
+          case "$suite" in
+            both|pipeline|manifest) ;;
+            *) echo "suite must be both, pipeline or manifest."; exit 2 ;;
+          esac
+          {
+            echo "source_repository=$source_repository"
+            echo "source_sha=$source_sha"
+            echo "suite=$suite"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -42,9 +87,9 @@ jobs:
       - name: Retrieve exact source snapshot
         shell: bash
         env:
-          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+          SOURCE_REPOSITORY: ${{ steps.request.outputs.source_repository }}
           SOURCE_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ steps.request.outputs.source_sha }}
         run: |
           set -euo pipefail
           if [[ ! "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || -z "$SOURCE_READ_TOKEN" ]]; then
@@ -67,7 +112,7 @@ jobs:
           echo "Exact source snapshot retrieved."
 
       - name: Run scientific figure pipeline checks
-        if: inputs.suite == 'both' || inputs.suite == 'pipeline'
+        if: steps.request.outputs.suite == 'both' || steps.request.outputs.suite == 'pipeline'
         shell: bash
         run: |
           set -euo pipefail
@@ -96,7 +141,7 @@ jobs:
           fi
 
       - name: Run visual asset manifest checks
-        if: inputs.suite == 'both' || inputs.suite == 'manifest'
+        if: steps.request.outputs.suite == 'both' || steps.request.outputs.suite == 'manifest'
         shell: bash
         run: |
           set -euo pipefail
@@ -146,7 +191,7 @@ jobs:
         if: success()
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
-          SUITE: ${{ inputs.suite }}
+          SUITE: ${{ steps.request.outputs.suite }}
         run: |
           echo "Validation completed."
           echo "Source revision: $SOURCE_SHA"
