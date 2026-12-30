@@ -1,0 +1,103 @@
+name: WP-013 Private HTML Preview
+
+on:
+  push:
+    branches:
+      - "experiment/wp013-private-preview-*"
+    paths:
+      - ".github/workflows/wp013-private-preview.yml"
+      - ".github/scripts/wp013-private-preview.sh"
+      - ".github/wp013-private-preview-request.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wp013-private-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.actor == 'yuhaoliang25'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.57.0-noble@sha256:3bed4b1a12f2338642f3d8cba28e291deef3c66bd4a964bbeb3e57bbff511dbd
+    steps:
+      - name: Check out the CI1 workflow only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up exact Node.js runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.22.3"
+
+      - name: Pull pinned Playwright image
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker info >/dev/null 2>&1; then
+            echo "Docker daemon is unavailable; private source will not be fetched."
+            exit 1
+          fi
+          if ! docker pull "$PLAYWRIGHT_IMAGE" >/dev/null 2>&1; then
+            echo "Pinned Playwright image could not be retrieved; private source will not be fetched."
+            exit 1
+          fi
+          echo "Pinned Playwright image is ready."
+
+      - name: Preflight Docker network-none environment before private source access
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint bash "$PLAYWRIGHT_IMAGE" -lc '
+            set -euo pipefail
+            command -v ip >/dev/null
+            command -v runuser >/dev/null
+            id pwuser >/dev/null
+            test "$(id -u pwuser)" -ne 0
+            test "$(runuser -u pwuser -- id -u)" -ne 0
+            interfaces="$(ip -o link show | awk -F": " "{print \$2}" | sed "s/@.*//")"
+            test "$interfaces" = "lo"
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            ip -o link show lo | grep -Eq "<[^>]*UP[^>]*>"
+            if ip route get 1.1.1.1 >/dev/null 2>&1; then exit 1; fi
+            if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1; then exit 1; fi
+          '
+          echo "Docker network-none preflight: PASS"
+
+      - name: Retrieve the exact private source SHA
+        id: source
+        shell: bash
+        env:
+          REPOS_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
+        run: |
+          set +x
+          bash .github/scripts/wp013-private-preview.sh fetch
+
+      - name: Install locked dependencies without lifecycle scripts
+        if: steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set +x
+          bash .github/scripts/wp013-private-preview.sh install
+
+      - name: Run Node tests and browser preview inside Docker network-none
+        if: steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set +x
+          bash .github/scripts/wp013-private-preview.sh preview
+
+      - name: Return the report and screenshots to the private source repository
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        env:
+          REPOS_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
+        run: |
+          set +x
+          bash .github/scripts/wp013-private-preview.sh return
