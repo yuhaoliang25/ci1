@@ -1,0 +1,104 @@
+name: WP-013 Browser Runner Capability Probe
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/wp013-browser-runner-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wp013-runner-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - name: Probe Linux network namespace capability
+        id: namespace
+        shell: bash
+        run: |
+          set +e
+          unshare --net true
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+            echo "Network namespace probe: supported"
+          else
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+            echo "Network namespace probe: unavailable (exit $status)"
+          fi
+
+      - name: Install pinned Playwright and Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --no-package-lock playwright@1.57.0
+          npx playwright install --with-deps chromium
+
+      - name: Exercise local browser preview
+        shell: bash
+        env:
+          NETWORK_NAMESPACE_SUPPORTED: ${{ steps.namespace.outputs.supported }}
+        run: |
+          set -euo pipefail
+          mkdir -p probe-output
+          node <<'NODE'
+          const fs = require('node:fs');
+          const http = require('node:http');
+          const { chromium } = require('playwright');
+
+          (async () => {
+            const server = http.createServer((_req, res) => {
+              res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+              res.end('<!doctype html><html><head><title>WP-013 probe</title></head><body><main><h1>Local preview works</h1><p>CI1 runner capability probe</p></main></body></html>');
+            });
+            await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+            const address = server.address();
+            let browser;
+            try {
+              browser = await chromium.launch({ headless: true });
+              const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+              const response = await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: 'networkidle' });
+              if (!response || response.status() !== 200) throw new Error('Local preview HTTP response was not 200');
+              await page.getByRole('heading', { name: 'Local preview works' }).waitFor();
+              await page.screenshot({ path: 'probe-output/desktop.png', fullPage: true });
+              const report = {
+                status: 'pass',
+                node: process.version,
+                playwright: require('playwright/package.json').version,
+                chromium: browser.version(),
+                local_preview_http_status: response.status(),
+                screenshot: 'probe-output/desktop.png',
+                network_namespace_supported: process.env.NETWORK_NAMESPACE_SUPPORTED === 'true'
+              };
+              fs.writeFileSync('probe-output/report.json', JSON.stringify(report, null, 2) + '\n');
+              console.log(JSON.stringify(report));
+            } finally {
+              if (browser) await browser.close();
+              await new Promise(resolve => server.close(resolve));
+            }
+          })().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea8a6dcbf7a2e3ed7c7a7a7e3e8f1d7c8f4e8f5d
+        with:
+          name: wp013-browser-runner-probe
+          path: probe-output/
+          if-no-files-found: warn
+          retention-days: 3
