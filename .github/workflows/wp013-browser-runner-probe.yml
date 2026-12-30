@@ -1,0 +1,130 @@
+name: WP-013 Browser Runner Capability Probe
+
+on:
+  push:
+    branches:
+      - "experiment/wp013-browser-runner-probe"
+    paths:
+      - ".github/workflows/wp013-browser-runner-probe.yml"
+  pull_request:
+    paths:
+      - ".github/workflows/wp013-browser-runner-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wp013-runner-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - name: Probe Linux namespace and Docker isolation capabilities
+        id: isolation
+        shell: bash
+        run: |
+          set +e
+          unshare --net true
+          unshare_status=$?
+          docker info >/dev/null 2>&1
+          docker_status=$?
+          set -e
+          echo "unshare_supported=$([ "$unshare_status" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "docker_available=$([ "$docker_status" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ "$docker_status" -ne 0 ]; then
+            echo "Docker daemon is unavailable."
+            exit 1
+          fi
+          echo "unshare --net exit: $unshare_status"
+          echo "Docker daemon: available"
+
+      - name: Install pinned Playwright package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/probe/probe-output"
+          npm install --prefix "$RUNNER_TEMP/probe" --no-save --no-package-lock playwright@1.57.0
+
+      - name: Run browser inside an isolated Docker network namespace
+        shell: bash
+        env:
+          UNSHARE_SUPPORTED: ${{ steps.isolation.outputs.unshare_supported }}
+        run: |
+          set -euo pipefail
+          docker pull mcr.microsoft.com/playwright:v1.57.0-noble
+          NODE_ROOT="$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")"
+          docker run --rm --interactive --network none \
+            --volume "$RUNNER_TEMP/probe:/work" \
+            --volume "$NODE_ROOT:/node24:ro" \
+            --workdir /work \
+            --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            --env UNSHARE_SUPPORTED="$UNSHARE_SUPPORTED" \
+            mcr.microsoft.com/playwright:v1.57.0-noble \
+            /node24/bin/node - <<'NODE'
+          const fs = require('node:fs');
+          const http = require('node:http');
+          const { chromium } = require('playwright');
+
+          (async () => {
+            let externalNetworkBlocked = false;
+            try {
+              await fetch('https://example.com', { signal: AbortSignal.timeout(3000) });
+            } catch {
+              externalNetworkBlocked = true;
+            }
+            if (!externalNetworkBlocked) throw new Error('External network unexpectedly reachable inside isolated container');
+
+            const server = http.createServer((_req, res) => {
+              res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+              res.end('<!doctype html><html><head><title>WP-013 probe</title></head><body><main><h1>Local preview works</h1><p>CI1 isolated container probe</p></main></body></html>');
+            });
+            await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+            const address = server.address();
+            let browser;
+            try {
+              browser = await chromium.launch({ headless: true });
+              const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+              const response = await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: 'networkidle' });
+              if (!response || response.status() !== 200) throw new Error('Local preview HTTP response was not 200');
+              await page.getByRole('heading', { name: 'Local preview works' }).waitFor();
+              await page.screenshot({ path: 'probe-output/desktop.png', fullPage: true });
+              const report = {
+                status: 'pass',
+                node: process.version,
+                playwright: require('playwright/package.json').version,
+                chromium: browser.version(),
+                local_preview_http_status: response.status(),
+                screenshot: 'probe-output/desktop.png',
+                unshare_supported: process.env.UNSHARE_SUPPORTED === 'true',
+                docker_network_none: true,
+                external_network_blocked: externalNetworkBlocked
+              };
+              fs.writeFileSync('probe-output/report.json', JSON.stringify(report, null, 2) + '\\n');
+              console.log(JSON.stringify(report));
+            } finally {
+              if (browser) await browser.close();
+              await new Promise(resolve => server.close(resolve));
+            }
+          })().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Upload synthetic probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wp013-browser-runner-probe
+          path: ${{ runner.temp }}/probe/probe-output/
+          if-no-files-found: warn
+          retention-days: 3
