@@ -21,9 +21,6 @@ on:
           - pipeline
           - manifest
         default: both
-  push:
-    branches:
-      - "validation-requests/**"
 
 permissions:
   contents: read
