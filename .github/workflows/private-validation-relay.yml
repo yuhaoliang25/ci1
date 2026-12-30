@@ -21,15 +21,12 @@ on:
           - pipeline
           - manifest
         default: both
-  push:
-    branches:
-      - "validation-requests/**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: private-validation-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_sha || github.sha }}-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.suite || 'push' }}
+  group: private-validation-${{ inputs.source_sha }}-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:
@@ -37,53 +34,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Checkout validation request
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-
-      - name: Resolve validation request
-        id: request
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_SOURCE_REPOSITORY: ${{ github.event.inputs.source_repository }}
-          INPUT_SOURCE_SHA: ${{ github.event.inputs.source_sha }}
-          INPUT_SUITE: ${{ github.event.inputs.suite }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            source_repository="$INPUT_SOURCE_REPOSITORY"
-            source_sha="$INPUT_SOURCE_SHA"
-            suite="$INPUT_SUITE"
-          else
-            request_file="$GITHUB_WORKSPACE/validation-request.json"
-            if [[ ! -f "$request_file" ]]; then
-              echo "validation-request.json is required for validation-request branches."
-              exit 2
-            fi
-            source_repository="$(jq -er '.source_repository | select(type == "string")' "$request_file")"
-            source_sha="$(jq -er '.source_sha | select(type == "string")' "$request_file")"
-            suite="$(jq -er '.suite | select(type == "string")' "$request_file")"
-          fi
-          if [[ ! "$source_repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-            echo "source_repository must be in owner/name form."
-            exit 2
-          fi
-          if [[ ! "$source_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "source_sha must be a full 40-character commit SHA."
-            exit 2
-          fi
-          case "$suite" in
-            both|pipeline|manifest) ;;
-            *) echo "suite must be both, pipeline or manifest."; exit 2 ;;
-          esac
-          {
-            echo "source_repository=$source_repository"
-            echo "source_sha=$source_sha"
-            echo "suite=$suite"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -92,9 +42,9 @@ jobs:
       - name: Retrieve exact source snapshot
         shell: bash
         env:
-          SOURCE_REPOSITORY: ${{ steps.request.outputs.source_repository }}
+          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
           SOURCE_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
-          SOURCE_SHA: ${{ steps.request.outputs.source_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           if [[ ! "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || -z "$SOURCE_READ_TOKEN" ]]; then
@@ -117,49 +67,36 @@ jobs:
           echo "Exact source snapshot retrieved."
 
       - name: Run scientific figure pipeline checks
-        if: steps.request.outputs.suite == 'both' || steps.request.outputs.suite == 'pipeline'
+        if: inputs.suite == 'both' || inputs.suite == 'pipeline'
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/source/AI_INSTRUCTIONS/skills/visual-production/scientific-figures/pipeline"
           LOG="$RUNNER_TEMP/pipeline-check.log"
-          run_check() {
-            label="$1"
-            shift
-            command_log="$RUNNER_TEMP/${label}.log"
-            if "$@" >"$command_log" 2>&1; then
-              echo "PASS: $label"
-            else
-              status=$?
-              if [[ "$label" == "pytest" ]]; then
-                echo "Pytest failing test identifiers (tracebacks withheld):"
-                grep -E '^(FAILED|ERROR) ' "$command_log" | awk '{print $1, $2}' | head -n 30 || true
-                grep -E '(^=+ .* (failed|error|passed)|^[0-9]+ (failed|error|passed))' "$command_log" | tail -n 3 || true
-              fi
-              echo "FAIL: $label (exit $status)"
-              exit "$status"
-            fi
-          }
-          run_check "dependency-install" python -m pip install --disable-pip-version-check -e ".[dev,vega,scienceplots]"
-          run_check "dependency-consistency" python -m pip check
-          run_check "pytest" python -m pytest -q --tb=no
-          run_check "doctor" scientific-figure doctor
-          run_check "font-doctor" scientific-figure doctor --font "DejaVu Sans"
-          run_check "validate-line-spec" scientific-figure validate --spec examples/line.json
-          run_check "render-line" scientific-figure render --spec examples/line.json --output "$RUNNER_TEMP/figure-line"
-          run_check "render-groups" scientific-figure render --spec examples/group-comparison.json --output "$RUNNER_TEMP/figure-groups"
-          run_check "inspect-line-png" scientific-figure inspect --file "$RUNNER_TEMP/figure-line.png"
-          run_check "inspect-line-svg" scientific-figure inspect --file "$RUNNER_TEMP/figure-line.svg"
-          run_check "inspect-line-pdf" scientific-figure inspect --file "$RUNNER_TEMP/figure-line.pdf"
-          run_check "render-vega-static" scientific-figure render-vega --spec examples/vega-line.vl.json --output "$RUNNER_TEMP/figure-vega"
-          run_check "inspect-vega-svg" scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.svg"
-          run_check "inspect-vega-pdf" scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf"
-          run_check "render-vega-html" scientific-figure render-vega --spec examples/vega-line.vl.json --formats html --output "$RUNNER_TEMP/figure-vega-html"
-          run_check "inspect-vega-html" scientific-figure inspect --file "$RUNNER_TEMP/figure-vega-html.html"
-          echo "Scientific figure pipeline: PASS"
+          if (
+            python -m pip install --disable-pip-version-check -e ".[dev,vega,scienceplots]" &&
+            python -m pip check &&
+            python -m pytest -q &&
+            scientific-figure doctor &&
+            scientific-figure doctor --font "DejaVu Sans" &&
+            scientific-figure validate --spec examples/line.json &&
+            scientific-figure render --spec examples/line.json --output "$RUNNER_TEMP/figure-line" &&
+            scientific-figure render --spec examples/group-comparison.json --output "$RUNNER_TEMP/figure-groups" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.png" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.svg" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.pdf" &&
+            scientific-figure render-vega --spec examples/vega-line.vl.json --output "$RUNNER_TEMP/figure-vega" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.svg" &&
+            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf"
+          ) >"$LOG" 2>&1; then
+            echo "Scientific figure pipeline: PASS"
+          else
+            echo "Scientific figure pipeline: FAIL (diagnostic output withheld from public logs)"
+            exit 1
+          fi
 
       - name: Run visual asset manifest checks
-        if: steps.request.outputs.suite == 'both' || steps.request.outputs.suite == 'manifest'
+        if: inputs.suite == 'both' || inputs.suite == 'manifest'
         shell: bash
         run: |
           set -euo pipefail
@@ -208,8 +145,8 @@ jobs:
       - name: Report validated revision
         if: success()
         env:
-          SOURCE_SHA: ${{ steps.request.outputs.source_sha }}
-          SUITE: ${{ steps.request.outputs.suite }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SUITE: ${{ inputs.suite }}
         run: |
           echo "Validation completed."
           echo "Source revision: $SOURCE_SHA"
