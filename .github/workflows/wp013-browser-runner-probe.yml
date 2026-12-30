@@ -1,6 +1,11 @@
 name: WP-013 Browser Runner Capability Probe
 
 on:
+  push:
+    branches:
+      - "experiment/wp013-browser-runner-probe"
+    paths:
+      - ".github/workflows/wp013-browser-runner-probe.yml"
   pull_request:
     paths:
       - ".github/workflows/wp013-browser-runner-probe.yml"
@@ -96,7 +101,7 @@ jobs:
 
       - name: Upload probe evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wp013-browser-runner-probe
           path: probe-output/
