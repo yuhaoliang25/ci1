@@ -123,29 +123,34 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/source/AI_INSTRUCTIONS/skills/visual-production/scientific-figures/pipeline"
           LOG="$RUNNER_TEMP/pipeline-check.log"
-          if (
-            python -m pip install --disable-pip-version-check -e ".[dev,vega,scienceplots]" &&
-            python -m pip check &&
-            python -m pytest -q &&
-            scientific-figure doctor &&
-            scientific-figure doctor --font "DejaVu Sans" &&
-            scientific-figure validate --spec examples/line.json &&
-            scientific-figure render --spec examples/line.json --output "$RUNNER_TEMP/figure-line" &&
-            scientific-figure render --spec examples/group-comparison.json --output "$RUNNER_TEMP/figure-groups" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.png" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.svg" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-line.pdf" &&
-            scientific-figure render-vega --spec examples/vega-line.vl.json --output "$RUNNER_TEMP/figure-vega" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.svg" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf" &&
-            scientific-figure render-vega --spec examples/vega-line.vl.json --formats html --output "$RUNNER_TEMP/figure-vega-html" &&
-            scientific-figure inspect --file "$RUNNER_TEMP/figure-vega-html.html"
-          ) >"$LOG" 2>&1; then
-            echo "Scientific figure pipeline: PASS"
-          else
-            echo "Scientific figure pipeline: FAIL (diagnostic output withheld from public logs)"
-            exit 1
-          fi
+          run_check() {
+            label="$1"
+            shift
+            if "$@" >>"$LOG" 2>&1; then
+              echo "PASS: $label"
+            else
+              status=$?
+              echo "FAIL: $label (exit $status)"
+              exit "$status"
+            fi
+          }
+          run_check "dependency-install" python -m pip install --disable-pip-version-check -e ".[dev,vega,scienceplots]"
+          run_check "dependency-consistency" python -m pip check
+          run_check "pytest" python -m pytest -q
+          run_check "doctor" scientific-figure doctor
+          run_check "font-doctor" scientific-figure doctor --font "DejaVu Sans"
+          run_check "validate-line-spec" scientific-figure validate --spec examples/line.json
+          run_check "render-line" scientific-figure render --spec examples/line.json --output "$RUNNER_TEMP/figure-line"
+          run_check "render-groups" scientific-figure render --spec examples/group-comparison.json --output "$RUNNER_TEMP/figure-groups"
+          run_check "inspect-line-png" scientific-figure inspect --file "$RUNNER_TEMP/figure-line.png"
+          run_check "inspect-line-svg" scientific-figure inspect --file "$RUNNER_TEMP/figure-line.svg"
+          run_check "inspect-line-pdf" scientific-figure inspect --file "$RUNNER_TEMP/figure-line.pdf"
+          run_check "render-vega-static" scientific-figure render-vega --spec examples/vega-line.vl.json --output "$RUNNER_TEMP/figure-vega"
+          run_check "inspect-vega-svg" scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.svg"
+          run_check "inspect-vega-pdf" scientific-figure inspect --file "$RUNNER_TEMP/figure-vega.pdf"
+          run_check "render-vega-html" scientific-figure render-vega --spec examples/vega-line.vl.json --formats html --output "$RUNNER_TEMP/figure-vega-html"
+          run_check "inspect-vega-html" scientific-figure inspect --file "$RUNNER_TEMP/figure-vega-html.html"
+          echo "Scientific figure pipeline: PASS"
 
       - name: Run visual asset manifest checks
         if: steps.request.outputs.suite == 'both' || steps.request.outputs.suite == 'manifest'
