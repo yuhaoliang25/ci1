@@ -205,11 +205,12 @@ return_private_artifact() {
   fi
   require_source_checkout
 
-  local bundle_dir zip_path artifact_branch artifact_path zip_sha local_commit remote_commit remote_zip_sha
+  local bundle_dir zip_path artifact_branch artifact_path readable_dir zip_sha local_commit remote_commit remote_zip_sha
   bundle_dir="$RUN_DIR/bundle"
   zip_path="$RUN_DIR/wp013-private-preview-${SOURCE_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
   artifact_branch="artifacts/wp013-preview-${SOURCE_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
   artifact_path=".wp013-artifacts/wp013-private-preview-${SOURCE_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
+  readable_dir=".wp013-artifacts/wp013-preview-${SOURCE_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
   rm -rf "$bundle_dir"
   mkdir -p "$bundle_dir"
@@ -257,15 +258,27 @@ with ZipFile(archive_path, "w", compression=ZIP_DEFLATED, compresslevel=6) as ar
 PY
 
   zip_sha="$(sha256sum "$zip_path" | awk '{print $1}')"
-  mkdir -p "$SOURCE_DIR/.wp013-artifacts"
+  mkdir -p "$SOURCE_DIR/$readable_dir"
   cp "$zip_path" "$SOURCE_DIR/$artifact_path"
+  if [[ -f "$bundle_dir/manifest.json" ]]; then
+    cp "$bundle_dir/manifest.json" "$SOURCE_DIR/$readable_dir/manifest.json"
+  fi
+  if [[ -f "$STATUS_FILE" ]]; then
+    cp "$STATUS_FILE" "$SOURCE_DIR/$readable_dir/status.json"
+  fi
+  if [[ -f "$SOURCE_DIR/artifacts/html-preview/report.json" ]]; then
+    cp "$SOURCE_DIR/artifacts/html-preview/report.json" "$SOURCE_DIR/$readable_dir/report.json"
+  fi
+  if [[ -d "$SOURCE_DIR/artifacts/html-preview/screenshots" ]]; then
+    cp -a "$SOURCE_DIR/artifacts/html-preview/screenshots" "$SOURCE_DIR/$readable_dir/screenshots"
+  fi
   make_askpass
 
   if ! git -C "$SOURCE_DIR" switch -c "$artifact_branch" >"$GIT_LOG" 2>&1; then
     echo "Private artifact branch creation failed; diagnostics are withheld from public logs." >&2
     exit 2
   fi
-  git -C "$SOURCE_DIR" add -f "$artifact_path" >>"$GIT_LOG" 2>&1
+  git -C "$SOURCE_DIR" add -f "$artifact_path" "$readable_dir" >>"$GIT_LOG" 2>&1
   if ! git -C "$SOURCE_DIR" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Store private WP-013 preview artifact for ${SOURCE_SHA}" >>"$GIT_LOG" 2>&1; then
     echo "Private artifact commit failed; diagnostics are withheld from public logs." >&2
     exit 2
@@ -290,6 +303,16 @@ PY
     echo "Private artifact ZIP hash did not match the uploaded file." >&2
     exit 2
   fi
+  for relative_file in "$readable_dir/manifest.json" "$readable_dir/status.json" "$readable_dir/report.json" "$readable_dir/screenshots/desktop.png" "$readable_dir/screenshots/tablet.png" "$readable_dir/screenshots/mobile.png"; do
+    if [[ -f "$SOURCE_DIR/$relative_file" ]]; then
+      expected_file_sha="$(sha256sum "$SOURCE_DIR/$relative_file" | awk '{print $1}')"
+      remote_file_sha="$(git -C "$SOURCE_DIR" show "FETCH_HEAD:$relative_file" | sha256sum | awk '{print $1}')"
+      if [[ "$remote_file_sha" != "$expected_file_sha" ]]; then
+        echo "Private artifact file readback hash mismatch." >&2
+        exit 2
+      fi
+    fi
+  done
 
   rm -f "$RUN_DIR/git-askpass.sh"
   unset GIT_ASKPASS GIT_TERMINAL_PROMPT REPOS_READ_TOKEN
@@ -300,7 +323,8 @@ PY
     echo "- Private artifact branch: $artifact_branch"
     echo "- Private artifact commit: $remote_commit"
     echo "- ZIP SHA-256: $zip_sha"
-    echo "- Artifact path: $artifact_path"
+    echo "- Artifact ZIP path: $artifact_path"
+    echo "- Readable report / screenshots path: $readable_dir"
     echo "- Visual review: PENDING"
   } >>"$GITHUB_STEP_SUMMARY"
   echo "Private WP-013 artifact returned and verified."
