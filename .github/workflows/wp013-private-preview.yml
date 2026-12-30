@@ -68,13 +68,16 @@ jobs:
             test "$interfaces" = "lo" || { echo "Unexpected network interfaces"; exit 1; }
             loopback_flags="$(cat /sys/class/net/lo/flags)"
             (( (loopback_flags & 1) != 0 )) || { echo "Loopback is not up"; exit 1; }
-            if awk '"'"'NR > 1 && $2 == "00000000" && $8 == "00000000" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/route; then
-              echo "Unexpected IPv4 default route"
+            if awk '"'"'NR > 1 && $2 == "00000000" && $8 == "00000000" && $1 != "lo" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/route; then
+              echo "Unexpected IPv4 default route outside loopback"
               exit 1
             fi
-            if awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
-              echo "Unexpected IPv6 default route after disabling IPv6"
+            if awk '"'"'\$1 == "00000000000000000000000000000000" && \$2 == "00" && \$10 != "lo" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
+              echo "Unexpected IPv6 default route outside loopback"
               exit 1
+            fi
+            if awk '"'"'\$1 == "00000000000000000000000000000000" && \$2 == "00" && \$10 == "lo" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
+              echo "Loopback-only IPv6 default route detected; external TCP probes must remain blocked."
             fi
             node -e "const net = require(\"node:net\"); const targets = [\"1.1.1.1\", \"2606:4700:4700::1111\"]; const probe = (host) => new Promise((resolve) => { const socket = net.createConnection({host, port: 443}); let settled = false; const finish = (blocked) => { if (settled) return; settled = true; socket.destroy(); resolve(blocked); }; socket.setTimeout(1500, () => finish(true)); socket.once(\"connect\", () => finish(false)); socket.once(\"error\", () => finish(true)); }); (async () => { for (const host of targets) { if (!(await probe(host))) process.exit(1); } })().catch(() => process.exit(1));"
           '
