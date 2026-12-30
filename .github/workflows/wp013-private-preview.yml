@@ -72,7 +72,7 @@ jobs:
               echo "Unexpected IPv4 default route"
               exit 1
             fi
-            ipv6_default_routes="$(awk '"'"'\$1 == "00000000000000000000000000000000" && \$2 == "00" { print \$0 }'"'"' /proc/net/ipv6_route)"
+            ipv6_default_routes="$(awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" { print $0 }'"'"' /proc/net/ipv6_route)"
             if [[ -n "$ipv6_default_routes" ]]; then
               echo "IPv6 default route entries (pre-source diagnostic):"
               printf '%s\n' "$ipv6_default_routes"
