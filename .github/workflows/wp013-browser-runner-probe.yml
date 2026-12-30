@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/probe" "$RUNNER_TEMP/probe-output"
+          mkdir -p "$RUNNER_TEMP/probe/probe-output"
           npm install --prefix "$RUNNER_TEMP/probe" --no-save --no-package-lock playwright@1.57.0
 
       - name: Run browser inside an isolated Docker network namespace
@@ -126,6 +126,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wp013-browser-runner-probe
-          path: ${{ runner.temp }}/probe-output/
+          path: ${{ runner.temp }}/probe/probe-output/
           if-no-files-found: warn
           retention-days: 3
