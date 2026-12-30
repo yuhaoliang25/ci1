@@ -121,7 +121,7 @@ run_preview() {
   fi
 
   set +e
-  docker run --rm --network none --shm-size=1g \
+  docker run --rm --network none --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.disable_ipv6=1 --shm-size=1g \
     --volume "$SOURCE_DIR:/work" \
     --volume "$node_root:/node24:ro" \
     --workdir /work \
