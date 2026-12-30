@@ -72,14 +72,7 @@ jobs:
               echo "Unexpected IPv4 default route outside loopback"
               exit 1
             fi
-            if awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "lo" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
-              echo "Unexpected IPv6 default route outside loopback"
-              exit 1
-            fi
-            if awk '"'"'$1 == "00000000000000000000000000000000" && $2 == "00" && $10 == "lo" { found = 1 } END { exit found ? 0 : 1 }'"'"' /proc/net/ipv6_route; then
-              echo "Loopback-only IPv6 default route detected; external TCP probes must remain blocked."
-            fi
-            node -e "const net = require(\"node:net\"); const targets = [\"1.1.1.1\", \"2606:4700:4700::1111\"]; const probe = (host) => new Promise((resolve) => { const socket = net.createConnection({host, port: 443}); let settled = false; const finish = (blocked) => { if (settled) return; settled = true; socket.destroy(); resolve(blocked); }; socket.setTimeout(1500, () => finish(true)); socket.once(\"connect\", () => finish(false)); socket.once(\"error\", () => finish(true)); }); (async () => { for (const host of targets) { if (!(await probe(host))) process.exit(1); } })().catch(() => process.exit(1));"
+            node -e "const fs = require(\"node:fs\"); const net = require(\"node:net\"); const ipv4 = fs.readFileSync(\"/proc/net/route\", \"utf8\").trim().split(/\\n/).slice(1).map((line) => line.trim().split(/\\s+/)).filter((fields) => fields[1] === \"00000000\" && fields[7] === \"00000000\"); const ipv6 = fs.readFileSync(\"/proc/net/ipv6_route\", \"utf8\").split(/\\n/).filter((line) => line.trim()).map((line) => line.trim().split(/\\s+/)).filter((fields) => fields[0] === \"00000000000000000000000000000000\" && fields[1] === \"00\"); if (ipv4.some((fields) => fields[0] !== \"lo\") || ipv6.some((fields) => fields[9] !== \"lo\")) process.exit(1); if (ipv6.length) console.log(\"Loopback-only IPv6 default route detected.\"); const targets = [\"1.1.1.1\", \"2606:4700:4700::1111\"]; const probeBlocked = (host) => new Promise((resolve) => { const socket = net.createConnection({host, port: 443}); let settled = false; const finish = (blocked) => { if (settled) return; settled = true; socket.destroy(); resolve(blocked); }; socket.setTimeout(1500, () => finish(true)); socket.once(\"connect\", () => finish(false)); socket.once(\"error\", () => finish(true)); }); (async () => { for (const host of targets) { if (!(await probeBlocked(host))) process.exit(1); } })().catch(() => process.exit(1));"
           '
           echo "Docker network-none preflight: PASS"
 
