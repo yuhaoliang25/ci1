@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: visual-methods-inkscape-\${{ github.ref }}
+  group: visual-methods-inkscape-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -23,7 +23,7 @@ jobs:
       - name: Retrieve exact private source and historical test snapshots
         shell: bash
         env:
-          SOURCE_READ_TOKEN: \${{ secrets.REPOS_READ_TOKEN }}
+          SOURCE_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
         run: |
           set +x
           set -euo pipefail
@@ -41,7 +41,7 @@ jobs:
           fetch_snapshot() {
             local sha="$1"
             local target="$2"
-            local archive="$RUNNER_TEMP/\${sha}.tar.gz"
+            local archive="$RUNNER_TEMP/${sha}.tar.gz"
             mkdir -p "$target"
             curl --fail --silent --show-error --location \
               -H "Accept: application/vnd.github+json" \
@@ -92,13 +92,13 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           flatpak_args=(--user --filesystem="$GITHUB_WORKSPACE" --filesystem="$RUNNER_TEMP")
-          if [[ -n "\${INKSCAPE_PROFILE_DIR:-}" ]]; then
-            flatpak_args+=(--env="INKSCAPE_PROFILE_DIR=\${INKSCAPE_PROFILE_DIR}")
+          if [[ -n "${INKSCAPE_PROFILE_DIR:-}" ]]; then
+            flatpak_args+=(--env="INKSCAPE_PROFILE_DIR=${INKSCAPE_PROFILE_DIR}")
           fi
-          if [[ -n "\${PYTHONPATH:-}" ]]; then
-            flatpak_args+=(--env="PYTHONPATH=\${PYTHONPATH}")
+          if [[ -n "${PYTHONPATH:-}" ]]; then
+            flatpak_args+=(--env="PYTHONPATH=${PYTHONPATH}")
           fi
-          exec flatpak run "\${flatpak_args[@]}" --command=inkscape org.inkscape.Inkscape "$@"
+          exec flatpak run "${flatpak_args[@]}" --command=inkscape org.inkscape.Inkscape "$@"
           SH
           chmod +x "$RUNNER_TEMP/bin/inkscape"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -123,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           INKSCAPE_SYSTEM_DATA_DIR="$(inkscape --system-data-directory)"
-          FLATPAK_EXTENSIONS_DIR="\${INKSCAPE_SYSTEM_DATA_DIR%/}/extensions"
+          FLATPAK_EXTENSIONS_DIR="${INKSCAPE_SYSTEM_DATA_DIR%/}/extensions"
           flatpak run --user --filesystem="$RUNNER_TEMP" \
             --command=python3 org.inkscape.Inkscape \
             -c 'import sys; sys.path.insert(0, sys.argv[1]); import inkex, lxml, cssselect, gi; print("python_version", sys.version.split()[0]); print("python", sys.executable); print("inkex_version", inkex.__version__); print("inkex_module", inkex.__file__); print("lxml_version", lxml.__version__); print("cssselect_version", cssselect.__version__); print("gi_module", gi.__file__)' \
@@ -186,7 +186,7 @@ jobs:
       - name: Run WP-003 CLI suite on Inkscape 1.4.4
         shell: bash
         env:
-          TMPDIR: \${{ github.workspace }}/.tmp/wp003-tests
+          TMPDIR: ${{ github.workspace }}/.tmp/wp003-tests
         run: |
           set -euo pipefail
           mkdir -p "$TMPDIR"
@@ -197,7 +197,7 @@ jobs:
       - name: Run WP-004 SVG document suite on Inkscape 1.4.4
         shell: bash
         env:
-          TMPDIR: \${{ github.workspace }}/.tmp/wp004-tests
+          TMPDIR: ${{ github.workspace }}/.tmp/wp004-tests
         run: |
           set -euo pipefail
           mkdir -p "$TMPDIR"
@@ -209,7 +209,7 @@ jobs:
         shell: bash
         env:
           INKSCAPE_BIN: inkscape
-          WP005_TEST_ROOT: \${{ github.workspace }}/.tmp/wp005-tests
+          WP005_TEST_ROOT: ${{ github.workspace }}/.tmp/wp005-tests
         run: |
           set -euo pipefail
           python3 -m unittest discover \
