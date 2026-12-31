@@ -1,0 +1,72 @@
+name: Temporary Visual Methods SVG Validator
+
+on:
+  push:
+    branches:
+      - "experiment/visual-methods-svg-20261231-0910"
+    paths:
+      - ".github/workflows/visual-methods-svg-validator.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-methods-svg-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.actor == 'yuhaoliang25'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Retrieve exact private source snapshot
+        shell: bash
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          source_repo="yuhaoliang25/ai-collaboration-framework"
+          source_sha="1a7b0f1f0138e5142c6229bf9f2b20f182dbe709"
+          if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ || -z "$SOURCE_READ_TOKEN" ]]; then
+            echo "A valid exact source SHA and REPOS_READ_TOKEN are required."
+            exit 2
+          fi
+          archive="$RUNNER_TEMP/source.tar.gz"
+          curl --fail --silent --show-error --location \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $SOURCE_READ_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$source_repo/tarball/$source_sha" \
+            --output "$archive"
+          tar -xzf "$archive" --strip-components=1 -C "$GITHUB_WORKSPACE"
+          rm -f "$archive"
+          echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "Retrieved exact private source snapshot."
+
+      - name: Run complete dependency-free SVG validator test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd AI_INSTRUCTIONS/skills/visual-production/svg
+          test "$(grep -cE '^[[:space:]]+def test_' tests/test_validate_svg.py)" -eq 32
+          python3 -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/svg-tests.log"
+          grep -E '^Ran 32 tests in ' "$RUNNER_TEMP/svg-tests.log"
+          grep -E '^OK$' "$RUNNER_TEMP/svg-tests.log"
+
+      - name: Report exact source and validator revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## SVG validator PASS"
+            echo ""
+            echo "- Main source: $SOURCE_SHA"
+            echo "- Validator blob: c317c4cc3ec6ad176ee7eb37b893c8d80edd3903"
+            echo "- Test blob: 9be75f5afc3e4581baad47e6cc70b6a2a4c1787f"
+            echo "- Test methods: 32 / 32 passed"
+            echo "- Runtime: Ubuntu 24.04 system Python; validator uses Python standard library only."
+            echo "- Artifacts: none uploaded; test result is the CI1 run status."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "SVG validator suite completed successfully on exact main source."
