@@ -94,7 +94,7 @@ jobs:
             ${{ runner.temp }}/pilot-output/source-evidence.txt
             ${{ runner.temp }}/pilot-output/pip-freeze.txt
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 90
 
       - name: Upload blinded mapping key separately
         if: always()
@@ -103,4 +103,4 @@ jobs:
           name: figures4papers-pilot-key
           path: ${{ runner.temp }}/pilot-output/key.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 90
