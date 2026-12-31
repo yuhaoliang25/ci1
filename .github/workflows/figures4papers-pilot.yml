@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: figures4papers-pilot-\${{ github.ref }}
+  group: figures4papers-pilot-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         env:
           SOURCE_REPOSITORY: yuhaoliang25/ai-collaboration-framework
-          SOURCE_READ_TOKEN: \${{ secrets.REPOS_READ_TOKEN }}
+          SOURCE_READ_TOKEN: ${{ secrets.REPOS_READ_TOKEN }}
           SOURCE_SHA: ae0d231dbf7fbc09033911bcd811d994b521151b
         run: |
           set -euo pipefail
@@ -82,17 +82,17 @@ jobs:
         with:
           name: figures4papers-pilot-blind
           path: |
-            \${{ runner.temp }}/pilot-output/curve-A.*
-            \${{ runner.temp }}/pilot-output/curve-B.*
-            \${{ runner.temp }}/pilot-output/compare-A.*
-            \${{ runner.temp }}/pilot-output/compare-B.*
-            \${{ runner.temp }}/pilot-output/matrix-A.*
-            \${{ runner.temp }}/pilot-output/matrix-B.*
-            \${{ runner.temp }}/pilot-output/fixture.json
-            \${{ runner.temp }}/pilot-output/manifest.json
-            \${{ runner.temp }}/pilot-output/environment.json
-            \${{ runner.temp }}/pilot-output/source-evidence.txt
-            \${{ runner.temp }}/pilot-output/pip-freeze.txt
+            ${{ runner.temp }}/pilot-output/curve-A.*
+            ${{ runner.temp }}/pilot-output/curve-B.*
+            ${{ runner.temp }}/pilot-output/compare-A.*
+            ${{ runner.temp }}/pilot-output/compare-B.*
+            ${{ runner.temp }}/pilot-output/matrix-A.*
+            ${{ runner.temp }}/pilot-output/matrix-B.*
+            ${{ runner.temp }}/pilot-output/fixture.json
+            ${{ runner.temp }}/pilot-output/manifest.json
+            ${{ runner.temp }}/pilot-output/environment.json
+            ${{ runner.temp }}/pilot-output/source-evidence.txt
+            ${{ runner.temp }}/pilot-output/pip-freeze.txt
           if-no-files-found: warn
           retention-days: 3
 
@@ -101,6 +101,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: figures4papers-pilot-key
-          path: \${{ runner.temp }}/pilot-output/key.json
+          path: ${{ runner.temp }}/pilot-output/key.json
           if-no-files-found: warn
           retention-days: 3
