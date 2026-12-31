@@ -1,0 +1,106 @@
+name: Figures4Papers Visual Pilot
+
+on:
+  push:
+    branches:
+      - "experiment/figures4papers-pilot-*"
+    paths:
+      - ".github/workflows/figures4papers-pilot.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: figures4papers-pilot-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+
+      - name: Retrieve exact private framework snapshot
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: yuhaoliang25/ai-collaboration-framework
+          SOURCE_READ_TOKEN: \${{ secrets.REPOS_READ_TOKEN }}
+          SOURCE_SHA: ae0d231dbf7fbc09033911bcd811d994b521151b
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ || -z "$SOURCE_READ_TOKEN" ]]; then
+            echo "A full source SHA and REPOS_READ_TOKEN are required."
+            exit 2
+          fi
+          mkdir -p "$RUNNER_TEMP/source" "$RUNNER_TEMP/pilot-output"
+          curl --fail --silent --show-error --location \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $SOURCE_READ_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$SOURCE_REPOSITORY/tarball/$SOURCE_SHA" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/source"
+          rm -f "$RUNNER_TEMP/source.tar.gz"
+          ROOT="$RUNNER_TEMP/source"
+          PIPELINE="$ROOT/AI_INSTRUCTIONS/skills/visual-production/scientific-figures/pipeline/SKILL.md"
+          MODULE="$ROOT/AI_INSTRUCTIONS/skills/visual-production/scientific-figures/references/figures4papers"
+          SCRIPT="$ROOT/META_PROJECT/WORK_PACKAGES/WP-2026-12-28-FIGURES4PAPERS-ADOPTION/validation/generate_pilot.py"
+          grep -q "Optional Figures4Papers case reference" "$PIPELINE"
+          test -s "$MODULE/README.md"
+          test -s "$MODULE/case-index.md"
+          test -s "$SCRIPT"
+          {
+            echo "framework_source_sha=$SOURCE_SHA"
+            echo "pipeline_skill_sha256=$(sha256sum "$PIPELINE" | cut -d' ' -f1)"
+            echo "module_readme_sha256=$(sha256sum "$MODULE/README.md" | cut -d' ' -f1)"
+            echo "case_index_sha256=$(sha256sum "$MODULE/case-index.md" | cut -d' ' -f1)"
+            echo "pilot_script_sha256=$(sha256sum "$SCRIPT" | cut -d' ' -f1)"
+          } > "$RUNNER_TEMP/pilot-output/source-evidence.txt"
+          echo "Exact source snapshot and route checks: PASS"
+
+      - name: Install pinned-range rendering dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check "matplotlib>=3.10,<4" "numpy>=2,<3" pillow
+          python -m pip freeze > "$RUNNER_TEMP/pilot-output/pip-freeze.txt"
+
+      - name: Generate controlled baseline / adapted renders
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT="$RUNNER_TEMP/source/META_PROJECT/WORK_PACKAGES/WP-2026-12-28-FIGURES4PAPERS-ADOPTION/validation/generate_pilot.py"
+          python "$SCRIPT" "$RUNNER_TEMP/pilot-output"
+
+      - name: Upload blinded render evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: figures4papers-pilot-blind
+          path: |
+            \${{ runner.temp }}/pilot-output/curve-A.*
+            \${{ runner.temp }}/pilot-output/curve-B.*
+            \${{ runner.temp }}/pilot-output/compare-A.*
+            \${{ runner.temp }}/pilot-output/compare-B.*
+            \${{ runner.temp }}/pilot-output/matrix-A.*
+            \${{ runner.temp }}/pilot-output/matrix-B.*
+            \${{ runner.temp }}/pilot-output/fixture.json
+            \${{ runner.temp }}/pilot-output/manifest.json
+            \${{ runner.temp }}/pilot-output/environment.json
+            \${{ runner.temp }}/pilot-output/source-evidence.txt
+            \${{ runner.temp }}/pilot-output/pip-freeze.txt
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Upload blinded mapping key separately
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: figures4papers-pilot-key
+          path: \${{ runner.temp }}/pilot-output/key.json
+          if-no-files-found: warn
+          retention-days: 3
